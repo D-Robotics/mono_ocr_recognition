@@ -30,6 +30,13 @@ using hobot::dnn_node::output_parser::Detection;
 using hobot::dnn_node::output_parser::DnnParserResult;
 using hobot::dnn_node::output_parser::Perception;
 
+class OcrRecResult {
+ public:
+  std::vector<std::string> texts;
+
+  void Reset() { texts.clear();}
+};
+
 namespace mono_ocr_recognition {
 
 // 从 workconfig.json 读取配置（含字符字典路径）。
@@ -42,6 +49,14 @@ int LoadCharacterDict(const std::string &dict_path);
 // 对 CTC 输出做贪心解码，输出识别文字。
 // tensor: rec 模型输出 [1, 40, 18710] float32（CTC softmax 概率）
 // 返回识别出的文字（UTF-8）。
+int CtcDecodeWhole(
+      const std::shared_ptr<hobot::dnn_node::DNNTensor> &tensor,
+      std::vector<std::string> &results,
+      int time_steps = 0);
+
+// 对 CTC 输出做贪心解码，输出识别文字。
+// tensor: rec 模型输出 [1, 40, 18710] float32（CTC softmax 概率）
+// 返回识别出的文字（UTF-8）。
 std::string CtcDecode(
       const std::shared_ptr<hobot::dnn_node::DNNTensor> &tensor,
       int time_steps = 0);
@@ -49,8 +64,9 @@ std::string CtcDecode(
 // 供 node 层调用：对单个文本行的输出 tensor 解码出文字。
 // 保持与 det parser 类似的 Parse 签名（但 rec 结果不走标准 Perception）。
 int32_t Parse(
-    const std::shared_ptr<hobot::dnn_node::DnnNodeOutput> &node_output,
-    std::shared_ptr<DnnParserResult> &result);
+    const std::vector<std::shared_ptr<hobot::dnn_node::DNNTensor>> &output_tensors,
+    std::shared_ptr<OcrRecResult> &result,
+    int time_steps = 0);
 
 }  // namespace mono_ocr_recognition
 #endif  // MONO_OCR_RECOGNITION_OUTPUT_PARSER_H_

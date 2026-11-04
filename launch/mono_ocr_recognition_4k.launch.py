@@ -26,7 +26,7 @@ from ament_index_python import get_package_share_directory
 def generate_launch_description():
 
     config_file_launch_arg = DeclareLaunchArgument(
-        "mono_ocr_detection_config_file", default_value=TextSubstitution(text="config/mono_ocr_detection_workconfig.json")
+        "mono_ocr_detection_config_file", default_value=TextSubstitution(text="config/mono_ocr_detection_4k_workconfig.json")
     )
     image_width_launch_arg = DeclareLaunchArgument(
         "mono_ocr_detection_image_width", default_value=TextSubstitution(text="3840")
@@ -73,15 +73,11 @@ def generate_launch_description():
             launch_arguments={
                 'publish_image_source': LaunchConfiguration('publish_image_source'),
                 'publish_message_topic_name': '/hbmem_img',
+                'publish_resolution': '2160P',
                 'publish_image_format': 'jpg',
-                # 缩放到 3840x2160 再发：原尺寸大图（>24MB/帧）会撞 FastDDS
-                # SHM 池限制，发布/接收跌到 ~1fps
-                'publish_output_image_w': '3840',
-                'publish_output_image_h': '2160',
-                'publish_out_msg_type': '2160p',
                 'publish_is_shared_mem': 'True',
                 'publish_is_compressed_img_pub': 'False',
-                'publish_encoding': 'nv12'
+                'publish_fps': '5'
             }.items()
         )
         cam_node = fb_node
@@ -118,10 +114,10 @@ def generate_launch_description():
         launch_arguments={
             'codec_in_mode': 'shared_mem', 
             'codec_out_mode': 'ros',
-            'codec_in_msg_type': '2160p', 
+            'codec_resolution': '2160P',
             'codec_in_format': 'nv12',
             'codec_out_format': 'jpeg',
-            'codec_sub_topic': '/hbmem_img', 
+            'codec_sub_topic': '/hbmem_img',
             'codec_pub_topic': '/image'
         }.items()
     )
@@ -132,14 +128,12 @@ def generate_launch_description():
                          'launch/hobot_codec_decode.launch.py')),
         launch_arguments={
             'codec_in_mode': 'ros',
-            'codec_in_width': '3840',
-            'codec_in_height': '2160',
             'codec_out_mode': 'shared_mem',
             'codec_sub_topic': '/image',
             'codec_out_format': 'nv12',
             # usb 为 4K 相机：解码输出走 2160P 档（HbmMsg2160P），
             # 默认 1080p 档缓冲只有 6.2MB，4K NV12(12.4MB) 会溢出
-            'codec_out_msg_type': '2160p',
+            'codec_resolution': '2160P',
             'codec_pub_topic': '/hbmem_img'
         }.items()
     )
@@ -163,6 +157,7 @@ def generate_launch_description():
             {"is_shared_mem_sub": 1},
             {"dump_render_img": 0},
             {"ai_msg_pub_topic_name": '/hobot_ocr_detection'},
+            {"resolution": '2160P'},
             {'stale_threshold_ms': 3000},
             # 算法固定订阅 HbmMsg2160P 全分辨率帧，话题与图片源对齐
             {"sharedmem_img_topic_name": "/hbmem_img"}
@@ -177,6 +172,7 @@ def generate_launch_description():
             {"feed_type": 1},
             {"is_shared_mem_sub": 1},
             {"dump_render_img": 0},
+            {"resolution": '2160P'},
             {"ai_msg_sub_topic_name": '/hobot_ocr_detection'},
             {"ai_msg_pub_topic_name": '/hobot_ocr_recognition'}
         ],

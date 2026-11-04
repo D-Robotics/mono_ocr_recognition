@@ -2,8 +2,7 @@
 
 English | [简体中文](README_cn.md)
 
-mono_ocr_recognition algorithm node based on dnn_node. JSON config driven, same pattern as
-`mono_dosod26`.
+mono_ocr_recognition package, [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) algorithm quanti model on RDK platform based on dnn_node.
 
 ## Configuration
 
@@ -20,11 +19,9 @@ mono_ocr_recognition algorithm node based on dnn_node. JSON config driven, same 
 }
 ```
 
-> TODO: replace placeholder values (model_output_count / reg_max / strides /
-> score_threshold / nms_threshold / nms_top_k / output_order) with your
-> algorithm's real values. 
-
 ## Build
+
+RDK X5: `bash robot_dev_config/build.sh -p X5 -s mono_ocr_recognition`.
 
 RDK S100: `bash robot_dev_config/build.sh -p S100 -s mono_ocr_recognition`.
 
@@ -64,4 +61,8 @@ ros2 launch mono_ocr_recognition mono_ocr_recognition.launch.py
 | `config_file` | `config/mono_ocr_recognition_workconfig.json` | JSON config file |
 | `feed_type` | `1` | 0: local image, 1: subscribe image |
 | `is_shared_mem_sub` | `0` | subscribe `/hbmem_img` via shared memory |
-| `ai_msg_pub_topic_name` | `/hobot_ocr_recognition` | AI message topic |
+| `resolution` | `1080P` | share mem msg type: `1080P` / `2160P`  |
+| `ai_msg_sub_topic_name` | `/hobot_ocr_detection` | AI message sub topic |
+| `ai_msg_pub_topic_name` | `/hobot_ocr_recognition` | AI message pub topic |
+| `display_full_resolution` | `true` | keep full resolution when display |
+| `is_sync_mode` | `0` | whether sync mode |

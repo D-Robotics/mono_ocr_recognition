@@ -83,10 +83,14 @@ class MonoOcrRecognitionNode : public DnnNode {
 
 #ifdef SHARED_MEM_ENABLED
   void SharedMemImgProcess(
+      const hbm_img_msgs::msg::HbmMsg1080P::ConstSharedPtr msg);
+  void SharedMem2160PImgProcess(
       const hbm_img_msgs::msg::HbmMsg2160P::ConstSharedPtr msg);
   // 公共处理：缓存整帧 NV12 pyramid（resizer 模型输入）
   void ProcessSharedMemNv12(const uint8_t *data, uint32_t height,
                             uint32_t width, const std::string &encoding);
+  rclcpp::Subscription<hbm_img_msgs::msg::HbmMsg1080P>::SharedPtr
+      sharedmem_img_subscription_ = nullptr;
   rclcpp::Subscription<hbm_img_msgs::msg::HbmMsg2160P>::SharedPtr
       sharedmem_img_subscription_4k_ = nullptr;
 #endif
@@ -114,6 +118,7 @@ class MonoOcrRecognitionNode : public DnnNode {
   std::string model_file_name_ = "";
   std::string model_name_ = "";
   std::string char_dict_file_ = "";
+  std::string resolution_ = "1080P";
   int task_num_ = 4;
   int is_sync_mode_ = 0;
   int feed_type_ = 1;  // 0=本地图整图识别（独立验证用），1=订阅 det 节点的文本框结果

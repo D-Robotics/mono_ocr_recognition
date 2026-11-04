@@ -44,6 +44,7 @@ MonoOcrRecognitionNode::MonoOcrRecognitionNode(
                                        ai_msg_pub_topic_name_);
   this->declare_parameter<std::string>("ros_img_sub_topic_name",
                                        ros_img_sub_topic_name_);
+  this->declare_parameter<std::string>("resolution", resolution_);
   this->declare_parameter<int>("is_shared_mem_sub", is_shared_mem_sub_);
   this->declare_parameter<bool>("display_full_resolution", display_full_resolution_);
   this->declare_parameter<int>("model_input_width", model_input_width_);
@@ -59,12 +60,27 @@ MonoOcrRecognitionNode::MonoOcrRecognitionNode(
                                    ai_msg_pub_topic_name_);
   this->get_parameter<std::string>("ros_img_sub_topic_name",
                                    ros_img_sub_topic_name_);
+  this->get_parameter<std::string>("resolution", resolution_);
   this->get_parameter<int>("is_shared_mem_sub", is_shared_mem_sub_);
   this->get_parameter<bool>("display_full_resolution", display_full_resolution_);
   this->get_parameter<int>("model_input_width", model_input_width_);
   this->get_parameter<int>("model_input_height", model_input_height_);
   this->get_parameter<std::string>("sharedmem_img_topic_name",
                                    sharedmem_img_topic_name_);
+
+  RCLCPP_WARN_STREAM(this->get_logger(),
+    "Parameters:"
+    << std::setprecision(2) << std::fixed
+    << "\n\t        config_file: " << config_file_
+    << "\n\t        is_sync_mode: " << is_sync_mode_
+    << "\n\t        feed_type: " << feed_type_
+    << "\n\t        is_shared_mem_sub: " << is_shared_mem_sub_
+    << "\n\t        ros_img_sub_topic_name: " << ros_img_sub_topic_name_
+    << "\n\t        ai_msg_sub_topic_name: " << ai_msg_sub_topic_name_
+    << "\n\t        ai_msg_pub_topic_name: " << ai_msg_pub_topic_name_
+    << "\n\t        resolution: " << resolution_
+    << "\n\t        sharedmem_img_topic_name: " << sharedmem_img_topic_name_
+  );
 
   if (LoadConfig() != 0) {
     RCLCPP_ERROR(rclcpp::get_logger("mono_ocr_recognition"),
@@ -106,14 +122,28 @@ MonoOcrRecognitionNode::MonoOcrRecognitionNode(
     // 订阅图像
     if (is_shared_mem_sub_) {
 #ifdef SHARED_MEM_ENABLED
+      if (resolution_ == "1080P") {
+        sharedmem_img_subscription_ =
+            this->create_subscription<hbm_img_msgs::msg::HbmMsg1080P>(
+                sharedmem_img_topic_name_, rclcpp::SensorDataQoS().keep_last(1),
+                std::bind(&MonoOcrRecognitionNode::SharedMemImgProcess, this,
+                          std::placeholders::_1));
+        RCLCPP_WARN(rclcpp::get_logger("mono_ocr_recognition"),
+                    "Subscribe 1080P shared mem img: %s (HbmMsg1080P)",
+                    sharedmem_img_topic_name_.c_str());
+      } else if (resolution_ == "2160P") {
       sharedmem_img_subscription_4k_ =
           this->create_subscription<hbm_img_msgs::msg::HbmMsg2160P>(
               sharedmem_img_topic_name_, rclcpp::SensorDataQoS().keep_last(1),
-              std::bind(&MonoOcrRecognitionNode::SharedMemImgProcess, this,
+              std::bind(&MonoOcrRecognitionNode::SharedMem2160PImgProcess, this,
                         std::placeholders::_1));
       RCLCPP_WARN(rclcpp::get_logger("mono_ocr_recognition"),
                   "Subscribe 4K shared mem img: %s (HbmMsg2160P)",
                   sharedmem_img_topic_name_.c_str());
+      } else {
+        RCLCPP_ERROR(rclcpp::get_logger("mono_ocr_recognition"),
+                     "Unsupported shared mem resolution: %s", resolution_.c_str());
+      }
 #else
       RCLCPP_ERROR(rclcpp::get_logger("mono_ocr_recognition"),
                    "Unsupport shared mem");
@@ -204,6 +234,39 @@ void MonoOcrRecognitionNode::RosImgProcess(
 
 #ifdef SHARED_MEM_ENABLED
 void MonoOcrRecognitionNode::SharedMemImgProcess(
+    const hbm_img_msgs::msg::HbmMsg1080P::ConstSharedPtr msg) {
+  if (!msg || !rclcpp::ok()) return;
+
+  std::stringstream ss;
+  ss << "Recved img encoding: "
+     << std::string(reinterpret_cast<const char *>(msg->encoding.data()))
+     << ", h: " << msg->height << ", w: " << msg->width
+     << ", step: " << msg->step << ", index: " << msg->index
+     << ", stamp: " << msg->time_stamp.sec << "_"
+     << msg->time_stamp.nanosec << ", data size: " << msg->data_size;
+  RCLCPP_INFO(this->get_logger(), "%s", ss.str().c_str());
+  
+  auto pyramid = hobot::dnn_node::ImageProc::GetNV12PyramidFromNV12Img(
+    reinterpret_cast<const char *>(msg->data.data()), msg->height, msg->width, msg->height, msg->width);
+  if (!pyramid) {
+    RCLCPP_ERROR(rclcpp::get_logger("mono_ocr_recognition"),
+                 "GetNV12PyramidFromNV12Img fail");
+    return;
+  }
+  cv::Mat nv12_full(msg->height * 3 / 2, msg->width, CV_8UC1,
+                  const_cast<uint8_t *>((reinterpret_cast<const uint8_t *>(msg->data.data()))));
+
+  std::lock_guard<std::mutex> lk(cache_img_mtx_);
+  cache_pyramid_ = pyramid;
+  cache_img_h_ = msg->height;
+  cache_img_w_ = msg->width;
+  full_frame_h_ = msg->height;
+  full_frame_w_ = msg->width;
+  cache_full_ = nv12_full.clone();
+  has_cache_img_ = true;
+}
+
+void MonoOcrRecognitionNode::SharedMem2160PImgProcess(
     const hbm_img_msgs::msg::HbmMsg2160P::ConstSharedPtr msg) {
   if (!msg || !rclcpp::ok()) return;
 
@@ -288,82 +351,116 @@ void MonoOcrRecognitionNode::AiMsgProcess(
     full_w = full_frame_w_;
   }
 
-  // 软件识别路径：逐框从全帧 NV12 裁剪 -> 等比缩放(高48) -> 右侧补黑到模型宽，
-  // 精确复刻 PaddleOCR rec 预处理。resizer 整块拉伸会把长行压扁 ~2.5 倍导致
-  // 宽行乱码（float 对照实验：等比+补白后宽行全部读对），本路径消除该失真。
-  // 每框一个 640x48 pyramid + 恒等 ROI [0,0,640,48]。
   const int kModelW = model_input_width_;
   const int kModelH = model_input_height_;
   auto rois = std::make_shared<std::vector<hbDNNRoi>>();
   std::vector<cv::Mat> crop_bufs;  // 保持 buffer 存活到同步 Run 结束
   std::vector<std::shared_ptr<hobot::dnn_node::NV12PyramidInput>> crop_pyrs;
   int text_count = 0;
-  for (const auto &target : msg->targets) {
-    for (const auto &roi : target.rois) {
-      if (roi.type != "text") continue;
-      // det 框是全帧坐标；偶对齐（NV12 UV 采样要求）
-      int x = static_cast<int>(roi.rect.x_offset) & ~1;
-      int y = static_cast<int>(roi.rect.y_offset) & ~1;
-      int right = std::min(static_cast<int>(roi.rect.x_offset + roi.rect.width), full_w) & ~1;
-      int bottom = std::min(static_cast<int>(roi.rect.y_offset + roi.rect.height), full_h) & ~1;
-      x = std::max(0, x); y = std::max(0, y);
-      int cw = right - x, ch = bottom - y;
-      cv::Mat nv12;
-      int nw = (cw >= 8 && ch >= 8)
-          ? std::max(8, std::min(kModelW,
-              static_cast<int>(std::round(cw * static_cast<double>(kModelH) / ch))))
-          : 0;
-      bool vps_ok = false;
-      if (nw >= 8 && !full_frame.empty()) {
-        // VPS 硬件 crop+resize（等比）：整帧 NV12 一次调用，替代 CPU
-        // 裁剪+双平面 resize，省出 CPU 给 det 后处理/推理调度
-        cv::Mat cropped = hobot_cv::hobotcv_crop(
-            full_frame, full_h, full_w, kModelH, nw,
-            cv::Range(y, y + ch), cv::Range(x, x + cw), hobot_cv::HOBOTCV_VPS);
-        if (!cropped.empty() && cropped.rows >= kModelH * 3 / 2 &&
-            cropped.cols >= nw) {
+
+  if (resolution_ == "2160P") {
+    for (const auto &target : msg->targets) {
+      for (const auto &roi : target.rois) {
+        if (roi.type != "text") continue;
+        if (roi.rect.width <= 2 || roi.rect.height <= 2) continue;
+        
+        // 软件识别路径：逐框从全帧 NV12 裁剪 -> 等比缩放(高48) -> 右侧补黑到模型宽，
+        // 精确复刻 PaddleOCR rec 预处理。resizer 整块拉伸会把长行压扁 ~2.5 倍导致
+        // 宽行乱码（float 对照实验：等比+补白后宽行全部读对），本路径消除该失真。
+        // 每框一个 640x48 pyramid + 恒等 ROI [0,0,640,48]。
+
+        // det 框是全帧坐标；偶对齐（NV12 UV 采样要求）
+        int x = static_cast<int>(roi.rect.x_offset) & ~1;
+        int y = static_cast<int>(roi.rect.y_offset) & ~1;
+        int right = std::min(static_cast<int>(roi.rect.x_offset + roi.rect.width), full_w) & ~1;
+        int bottom = std::min(static_cast<int>(roi.rect.y_offset + roi.rect.height), full_h) & ~1;
+        x = std::max(0, x); y = std::max(0, y);
+        int cw = right - x, ch = bottom - y;
+        cv::Mat nv12;
+        int nw = (cw >= 8 && ch >= 8)
+            ? std::max(8, std::min(kModelW,
+                static_cast<int>(std::round(cw * static_cast<double>(kModelH) / ch))))
+            : 0;
+        bool vps_ok = false;
+        if (nw >= 8 && !full_frame.empty()) {
+          // VPS 硬件 crop+resize（等比）：整帧 NV12 一次调用，替代 CPU
+          // 裁剪+双平面 resize，省出 CPU 给 det 后处理/推理调度
+          cv::Mat cropped = hobot_cv::hobotcv_crop(
+              full_frame, full_h, full_w, kModelH, nw,
+              cv::Range(y, y + ch), cv::Range(x, x + cw), hobot_cv::HOBOTCV_VPS);
+          if (!cropped.empty() && cropped.rows >= kModelH * 3 / 2 &&
+              cropped.cols >= nw) {
+            nv12.create(kModelH * 3 / 2, kModelW, CV_8UC1);
+            cropped(cv::Rect(0, 0, nw, kModelH * 3 / 2))
+                .copyTo(nv12(cv::Rect(0, 0, nw, kModelH * 3 / 2)));
+            // 右侧补黑（Y=0, UV=128 中性灰）
+            if (nw < kModelW) {
+              nv12(cv::Rect(nw, 0, kModelW - nw, kModelH)).setTo(0);
+              nv12(cv::Rect(nw, kModelH, kModelW - nw, kModelH / 2)).setTo(128);
+            }
+            vps_ok = true;
+          }
+        }
+        if (!vps_ok && cw >= 8 && ch >= 8 && !full_frame.empty()) {
+          // CPU 兜底：VPS 失败或尺寸不支持时
+          cv::Mat y_c = full_frame(cv::Rect(x, y, cw, ch)).clone();
+          cv::Mat uv_c = full_frame(cv::Rect(x, full_h + y / 2, cw, ch / 2)).clone();
+          cv::Mat y_r, uv_r;
+          cv::resize(y_c, y_r, cv::Size(nw, kModelH), 0, 0, cv::INTER_LINEAR);
+          cv::resize(uv_c, uv_r, cv::Size(nw, kModelH / 2), 0, 0, cv::INTER_LINEAR);
           nv12.create(kModelH * 3 / 2, kModelW, CV_8UC1);
-          cropped(cv::Rect(0, 0, nw, kModelH * 3 / 2))
-              .copyTo(nv12(cv::Rect(0, 0, nw, kModelH * 3 / 2)));
-          // 右侧补黑（Y=0, UV=128 中性灰）
+          y_r.copyTo(nv12(cv::Rect(0, 0, nw, kModelH)));
+          uv_r.copyTo(nv12(cv::Rect(0, kModelH, nw, kModelH / 2)));
           if (nw < kModelW) {
             nv12(cv::Rect(nw, 0, kModelW - nw, kModelH)).setTo(0);
             nv12(cv::Rect(nw, kModelH, kModelW - nw, kModelH / 2)).setTo(128);
           }
-          vps_ok = true;
+        } else if (!vps_ok) {
+          // 退化框：全黑占位，保持 roi 与输出顺序对齐（解码为空文本）
+          nv12.create(kModelH * 3 / 2, kModelW, CV_8UC1);
+          nv12(cv::Rect(0, 0, kModelW, kModelH)).setTo(0);
+          nv12(cv::Rect(0, kModelH, kModelW, kModelH / 2)).setTo(128);
         }
-      }
-      if (!vps_ok && cw >= 8 && ch >= 8 && !full_frame.empty()) {
-        // CPU 兜底：VPS 失败或尺寸不支持时
-        cv::Mat y_c = full_frame(cv::Rect(x, y, cw, ch)).clone();
-        cv::Mat uv_c = full_frame(cv::Rect(x, full_h + y / 2, cw, ch / 2)).clone();
-        cv::Mat y_r, uv_r;
-        cv::resize(y_c, y_r, cv::Size(nw, kModelH), 0, 0, cv::INTER_LINEAR);
-        cv::resize(uv_c, uv_r, cv::Size(nw, kModelH / 2), 0, 0, cv::INTER_LINEAR);
-        nv12.create(kModelH * 3 / 2, kModelW, CV_8UC1);
-        y_r.copyTo(nv12(cv::Rect(0, 0, nw, kModelH)));
-        uv_r.copyTo(nv12(cv::Rect(0, kModelH, nw, kModelH / 2)));
-        if (nw < kModelW) {
-          nv12(cv::Rect(nw, 0, kModelW - nw, kModelH)).setTo(0);
-          nv12(cv::Rect(nw, kModelH, kModelW - nw, kModelH / 2)).setTo(128);
+        crop_bufs.push_back(nv12);
+        auto pyr = hobot::dnn_node::ImageProc::GetNV12PyramidFromNV12Img(
+            reinterpret_cast<const char *>(nv12.data), kModelH, kModelW, kModelH, kModelW);
+        if (!pyr) {
+          RCLCPP_ERROR(rclcpp::get_logger("mono_ocr_recognition"),
+                      "GetNV12PyramidFromNV12Img fail for crop %d", text_count);
+          return;
         }
-      } else if (!vps_ok) {
-        // 退化框：全黑占位，保持 roi 与输出顺序对齐（解码为空文本）
-        nv12.create(kModelH * 3 / 2, kModelW, CV_8UC1);
-        nv12(cv::Rect(0, 0, kModelW, kModelH)).setTo(0);
-        nv12(cv::Rect(0, kModelH, kModelW, kModelH / 2)).setTo(128);
+        crop_pyrs.push_back(pyr);
+        auto roi_dst = hbDNNRoi();
+        roi_dst.left = 0;
+        roi_dst.top = 0;
+        roi_dst.right = kModelW;
+        roi_dst.bottom = kModelH;
+
+        rois->emplace_back(roi_dst);
+        text_count++;
       }
-      crop_bufs.push_back(nv12);
-      auto pyr = hobot::dnn_node::ImageProc::GetNV12PyramidFromNV12Img(
-          reinterpret_cast<const char *>(nv12.data), kModelH, kModelW, kModelH, kModelW);
-      if (!pyr) {
-        RCLCPP_ERROR(rclcpp::get_logger("mono_ocr_recognition"),
-                     "GetNV12PyramidFromNV12Img fail for crop %d", text_count);
-        return;
+    }
+  } else if (resolution_ == "1080P") {
+    for (const auto &target : msg->targets) {
+      for (const auto &roi : target.rois) {
+        if (roi.type != "text") continue;
+        if (roi.rect.width <= 2 || roi.rect.height <= 2) continue;
+        auto roi_dst = hbDNNRoi();
+        roi_dst.left = static_cast<int>(roi.rect.x_offset);
+        roi_dst.top = static_cast<int>(roi.rect.y_offset);
+        roi_dst.right = static_cast<int>(roi.rect.x_offset + roi.rect.width);
+        roi_dst.bottom = static_cast<int>(roi.rect.y_offset + roi.rect.height);
+        rois->emplace_back(roi_dst);
+        auto pyr = hobot::dnn_node::ImageProc::GetNV12PyramidFromNV12Img(
+            reinterpret_cast<const char *>(full_frame.data), full_frame_h_, full_frame_w_, full_frame_h_, full_frame_w_);
+        if (!pyr) {
+          RCLCPP_ERROR(rclcpp::get_logger("mono_ocr_recognition"),
+                      "GetNV12PyramidFromNV12Img fail for crop %d", text_count);
+          return;
+        }
+        crop_pyrs.push_back(pyr);
+        text_count++;
       }
-      crop_pyrs.push_back(pyr);
-      rois->emplace_back(0, 0, kModelW, kModelH);
-      text_count++;
     }
   }
 
@@ -412,13 +509,11 @@ int MonoOcrRecognitionNode::PostProcess(
   // 批量 ROI 输出：output_tensors[i] = 第 i 个 ROI 的 CTC 输出
   // 逐个 CTC 解码得到文字
   auto post_start = std::chrono::steady_clock::now();
-  std::vector<std::string> texts;
-  for (auto &tensor : pout->output_tensors) {
-    std::string text = mono_ocr_recognition::CtcDecode(tensor,
-                                              pout->model_w / 8);
-    texts.push_back(text);
-    RCLCPP_INFO(rclcpp::get_logger("mono_ocr_recognition"),
-                "Recognized text: %s", text.c_str());
+  auto rec_result = std::make_shared<OcrRecResult>();
+  if (mono_ocr_recognition::Parse(pout->output_tensors, rec_result, pout->model_w / 8) < 0) {
+    RCLCPP_ERROR(rclcpp::get_logger("mono_ocr_recognition"),
+                 "Parse failed");
+    return -1;
   }
   int post_ms = static_cast<int>(
       std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -471,8 +566,8 @@ int MonoOcrRecognitionNode::PostProcess(
         r.rect.width = static_cast<uint32_t>(roi.rect.width * out_scale);
         r.rect.height = static_cast<uint32_t>(roi.rect.height * out_scale);
       }
-      if (roi.type == "text" && idx < texts.size()) {
-        r.set__type(texts[idx]);
+      if (roi.type == "text" && idx < rec_result->texts.size()) {
+        r.set__type(rec_result->texts[idx]);
         idx++;
       }
       t.rois.emplace_back(r);

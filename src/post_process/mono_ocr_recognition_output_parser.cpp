@@ -66,6 +66,54 @@ int LoadCharacterDict(const std::string &dict_path) {
   return 0;
 }
 
+int CtcDecodeWhole(
+    const std::shared_ptr<hobot::dnn_node::DNNTensor> &tensor, 
+    std::vector<std::string> &results,
+    int time_steps) {
+  if (!tensor) return -1;
+  if (time_steps <= 0) time_steps = kTimeSteps;
+
+  tensor->CACHE_INVALIDATE();
+
+  // rec 输出 [1, 40, 18710] float32（CTC softmax 概率）
+  float *data = tensor->GetTensorData<float>();
+  if (!data) return -1;
+
+  int vocab = g_num_chars + 2;  // 18710 = 18708 + blank + space
+
+  // argmax 每时间步 + CTC 贪心解码
+  for (int batch = 0; batch < tensor->properties.validShape.dimensionSize[0]; batch++) {
+    std::string result;
+    int prev = -1;
+    for (int t = 0; t < time_steps; t++) {
+      int argmax = 0;
+      float max_val = data[t * vocab + batch * time_steps * vocab];
+      for (int c = 1; c < vocab; c++) {
+        float v = data[t * vocab + c + batch * time_steps * vocab];
+        if (v > max_val) {
+          max_val = v;
+          argmax = c;
+        }
+      }
+      if (argmax == kBlankIndex) {
+        prev = -1;
+        continue;
+      }
+      if (argmax != prev) {
+        if (argmax == g_space_index) {
+          result += ' ';
+        } else if (argmax > 0 && argmax <= g_num_chars &&
+                  argmax < static_cast<int>(g_char_dict.size())) {
+          result += g_char_dict[argmax];
+        }
+      }
+      prev = argmax;
+    }
+    results.push_back(result);
+  }
+  return 0;
+}
+
 std::string CtcDecode(
     const std::shared_ptr<hobot::dnn_node::DNNTensor> &tensor, int time_steps) {
   if (!tensor) return "";
@@ -110,10 +158,23 @@ std::string CtcDecode(
 }
 
 int32_t Parse(
-    const std::shared_ptr<hobot::dnn_node::DnnNodeOutput> &node_output,
-    std::shared_ptr<DnnParserResult> &result) {
+    const std::vector<std::shared_ptr<hobot::dnn_node::DNNTensor>> &output_tensors,
+    std::shared_ptr<OcrRecResult> &result,
+    int time_steps) {
   // rec 结果不走标准 Perception，node 层直接调 CtcDecode。此处空实现。
-  if (!result) result = std::make_shared<DnnParserResult>();
+  if (!result) result = std::make_shared<OcrRecResult>();
+
+  #ifdef BPU_LIBDNN
+  mono_ocr_recognition::CtcDecodeWhole(output_tensors[0], result->texts, time_steps);
+  #elif BPU_UCP
+  for (auto &tensor : output_tensors) {
+    std::string text = mono_ocr_recognition::CtcDecode(tensor, time_steps);
+    result->texts.push_back(text);
+    RCLCPP_INFO(rclcpp::get_logger("mono_ocr_recognition"),
+                "Recognized text: %s", text.c_str());
+  }
+  #endif
+
   return 0;
 }
 

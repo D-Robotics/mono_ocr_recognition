@@ -1,0 +1,7 @@
+{
+    "model_file": "./config/ppocrv6_medium_rec_int8_resizer_m_320.bin",
+    "char_dict_file": "./config/char_dict.txt",
+    "model_input_width": 320,
+    "model_input_height": 48,
+    "task_num": 4
+}

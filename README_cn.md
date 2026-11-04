@@ -30,6 +30,9 @@ OCR 识别节点与 `mono_ocr_detection` 配套使用：订阅检测节点输出
 
 ## 编译
 
+RDK X5：
+`bash robot_dev_config/build.sh -p X5 -s mono_ocr_recognition`。
+
 RDK S100：
 `bash robot_dev_config/build.sh -p S100 -s mono_ocr_recognition`。
 
@@ -39,21 +42,21 @@ RDK S100：
 还需要 NV12 原图用于裁剪）：
 
 ```shell
-export CAM_TYPE=usb   # mipi / usb / fb
+export CAM_TYPE=mipi
 source /opt/ros/humble/setup.bash
 source ./install/setup.bash
 ros2 launch mono_ocr_recognition mono_ocr_recognition.launch.py
 ```
 
 ```shell
-export CAM_TYPE=usb   # mipi / usb / fb
+export CAM_TYPE=usb
 source /opt/ros/humble/setup.bash
 source ./install/setup.bash
 ros2 launch mono_ocr_recognition mono_ocr_recognition.launch.py
 ```
 
 ```shell
-export CAM_TYPE=usb   # mipi / usb / fb
+export CAM_TYPE=fb
 source /opt/ros/humble/setup.bash
 source ./install/setup.bash
 ros2 launch mono_ocr_recognition mono_ocr_recognition.launch.py
@@ -66,11 +69,9 @@ ros2 launch mono_ocr_recognition mono_ocr_recognition.launch.py
 | `config_file` | `config/mono_ocr_recognition_workconfig.json` | JSON 配置文件 |
 | `feed_type` | `1` | 0: 本地图片，1: 订阅 |
 | `is_shared_mem_sub` | `0` | 通过共享内存订阅 NV12 帧 |
-| `sharedmem_msg_type` | `1080p` | 共享内存消息档位：`1080p` / `2160p` |
+| `resolution` | `1080P` | 共享内存消息档位：`1080P` / `2160P`  |
 | `sharedmem_img_topic_name` | `/hbmem_img` | 共享内存图片话题 |
 | `ai_msg_sub_topic_name` | `/hobot_ocr_detection` | 检测结果订阅话题 |
 | `ai_msg_pub_topic_name` | `/hobot_ocr_recognition` | 识别结果发布话题 |
 | `display_full_resolution` | `true` | 发布坐标保持全分辨率（web 显示全分辨率帧时必须为 true） |
 | `is_sync_mode` | `0` | 同步模式 |
-| `model_input_width` | `640` | 识别模型输入宽 |
-| `model_input_height` | `48` | 识别模型输入高 |
