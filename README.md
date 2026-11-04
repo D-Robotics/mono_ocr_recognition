@@ -2,7 +2,7 @@
 
 English | [简体中文](README_cn.md)
 
-mono_ocr_recognition package, [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) algorithm quanti model on RDK platform based on dnn_node.
+mono_ocr_recognition package, [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) algorithm quanti model on RDK platform based on dnn_node. It will be used with [mono_ocr_detection](https://github.com/D-Robotics/mono_ocr_detection) package together。
 
 ## Configuration
 

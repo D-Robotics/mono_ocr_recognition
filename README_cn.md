@@ -2,13 +2,7 @@
 
 [English](README.md) | 简体中文
 
-基于 dnn_node 的 mono_ocr_recognition 算法节点。JSON 配置驱动，与 `mono_dosod26`
-保持相同的工程结构。
-
-OCR 识别节点与 `mono_ocr_detection` 配套使用：订阅检测节点输出的文字框
-（`/hobot_ocr_detection`）和原始 NV12 帧，逐框裁剪、等比缩放（高 48，右侧
-补黑，精确复刻 PaddleOCR rec 预处理）后识别文字，把识别结果填入 roi 的
-`type` 字段发布到 `/hobot_ocr_recognition`。
+mono_ocr_recognition 算法功能包, 基于 dnn_node 推理框架。是对 [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR) ppocrv6 模型的量化部署。一般配合 [mono_ocr_detection](https://github.com/D-Robotics/mono_ocr_detection) 功能包一起使用。
 
 ## 配置
 
