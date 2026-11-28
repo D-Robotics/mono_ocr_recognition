@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// #include "include/mono_ocr_recognition_node.h"
+#include "include/mono_ocr_recognition_node.h"
 #include "hobot_cv/hobotcv_imgproc.h"
 
 #include <unistd.h>
@@ -22,7 +22,7 @@
 #include <string>
 #include <vector>
 
-#include "ament_index_cpp/get_package_prefix.hpp"
+// #include "ament_index_cpp/get_package_prefix.hpp"
 #include "rapidjson/document.h"
 #include "rapidjson/istreamwrapper.h"
 
